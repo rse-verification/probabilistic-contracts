@@ -25,7 +25,7 @@ import           Text.Read         (readMaybe)
 -- | Convert an MLTL formula to SMT-LIB format using MLTLConvertor
 toSMTLIB :: Formula -> IO (Either String String)
 toSMTLIB f = do
-  (exitConvert, smtlib, convertErr) <- readProcessWithExitCode "MLTLConvertor" ["-smtlib", (show f)] ""
+  (exitConvert, smtlib, convertErr) <- readToolWithExitCode "MLTLConvertor" ["-smtlib", (show f)] ""
   pure $ case exitConvert of
     ExitFailure code ->
       Left $ "MLTLConvertor failed with code " ++ show code ++ "\n" ++ convertErr
@@ -41,7 +41,7 @@ solve f = do
     Left err -> pure $ Failed err
     Right smtlib -> do
       -- Step 2: Pass the SMT-LIB to Z3
-      (exitZ3, out, err) <- readProcessWithExitCode "z3" ["-in"] smtlib
+      (exitZ3, out, err) <- readToolWithExitCode "z3" ["-in"] smtlib
 
       case exitZ3 of
         ExitFailure code ->
@@ -117,8 +117,8 @@ withZ3Process action = do
   -- hundreds of thousands. The case "only the first z3 dies" in
   -- scripts/test_mltl_backends.sh would hang if the pipes were inherited.
   let z3 = (proc "z3" ["-in"]) { std_in = CreatePipe, std_out = CreatePipe }
-  -- On an exception, such as a timeout, this terminates Z3.
-  withCreateProcess z3 $ \mIn mOut _ handle ->
+  -- On an exception, such as a timeout, this kills Z3 and waits for it.
+  withTool z3 $ \mIn mOut _ handle ->
     case (mIn, mOut) of
       (Just hIn, Just hOut) -> do
         result <- action (solveWith (\smtlib -> try (askZ3 hIn hOut smtlib)))

@@ -8,17 +8,26 @@ import           Benchmark.Database                (createLTLProblemsTable,
 import           Contracts.Probabilistic
 import           Contracts.Refinement.Optimization
 import           Contracts.Refinement.Refines
+import           Control.Concurrent                (myThreadId, throwTo)
 import           Control.Concurrent.Timeout        (timeout)
-import           Control.Monad                     (forM_)
+import           Control.Monad                     (void)
 import           Database.SQLite.Simple            (Connection, close, open)
 import qualified Generate.ProbContract             as GenProb
 import           Parse.LTLParser                   (parseLTLRefinementProblem)
 import           Parse.MLTLParser                  (parseMLTLRefinementProblem)
 import           Specs.Solvable
-import           System.Process                    (readProcessWithExitCode)
+import           System.Exit                       (ExitCode (..))
+import           System.Posix.Signals              (Handler (..),
+                                                    installHandler, sigTERM)
 
 main :: IO ()
 main = do
+  -- On SIGTERM, stop the way a timeout or Ctrl-C does: by an exception in the
+  -- main thread, which kills the external tools that are running and waits
+  -- for them before the program exits (exit code 143, as for SIGTERM).
+  -- Without this, the program would exit at once and leave them running.
+  mainThread <- myThreadId
+  void $ installHandler sigTERM (CatchOnce (throwTo mainThread (ExitFailure 143))) Nothing
   args <- parseArgs
   -- matching on args
   case args of
@@ -60,14 +69,12 @@ main = do
         conn <- open db
         createLTLProblemsTable conn
         runLTLBenchmark conn common comps size atoms t t
-        killProcesses
         close conn
 
       BenchmarkerMLTL comps size atoms maxt db t common backend -> do
         conn <- open db
         createMLTLProblemsTable conn
         runMLTLBenchmark (mltlSolverName backend) conn common comps size atoms maxt t t
-        killProcesses
         close conn
 
 
@@ -79,10 +86,11 @@ verify solver p t opt =  case t of
     res <- solve p opt
     handleRes res
   Just secs -> do
+    -- on a timeout, the external tools that are running are killed and
+    -- waited for before this returns
     res <- timeout (1000000*secs) $ solve p opt
     case res of
       Nothing  -> do
-        killProcesses
         putStrLn "timeout"
       Just res -> handleRes res
 
@@ -93,21 +101,3 @@ verify solver p t opt =  case t of
         solve p opt = if opt
             then refines' (systemContract p) (componentContracts p)
             else refines solver "z3" (systemContract p) (componentContracts p)
-
-
-
--- used to kill all external processes started if a timeout occurs
--- because then this code might not get called in their handlers.
-killProcesses :: IO ()
-killProcesses = do
-  forM_ ["aalta", "black", "spot_ltl_sat.py", "z3", "MLTLConvertor"] $ \name -> do
-    _ <- readProcessWithExitCode "pkill" ["-9", "-f", name] ""
-    pure ()
-
-
-
-
-
-
-
-

@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Failure behavior of the MLTL backends (--mltl-backend), using fake z3 and
-# MLTLConvertor executables placed first on PATH. Each case must end, within a
-# time limit, with the expected output.
+# Failure behavior of the MLTL backends (--mltl-backend) and of the LTL
+# portfolio, using fake z3, MLTLConvertor and LTL solver executables placed
+# first on PATH. Each case must end, within a time limit, with the expected
+# output, and must leave none of the tool's child processes running.
 #
 # Usage: scripts/test_mltl_backends.sh
 #
-# Needs z3 and MLTLConvertor on PATH and a built tool (stack build). A no-op
-# pkill keeps the tool's `pkill -9 -f z3` (run on timeout) from touching real
-# processes.
+# Needs z3 and MLTLConvertor on PATH and a built tool (stack build). The LTL
+# solvers (aalta, black, spot_ltl_sat.py) are always fakes. The tool must never
+# call pkill: a fake pkill records any call, and the last check fails if there
+# was one.
 set -u
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 exe="$(cd "$repo" && stack path --local-install-root)/bin/probabilistic-contracts-exe"
@@ -16,7 +18,8 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 fake="$work/fake"
 mkdir "$fake"
-printf '#!/bin/sh\nexit 0\n' > "$fake/pkill"
+pkill_log="$work/pkill.log"
+printf '#!/bin/sh\necho "$@" >> "%s"\nexit 0\n' "$pkill_log" > "$fake/pkill"
 chmod +x "$fake/pkill"
 export PATH="$fake:$PATH"
 [ "$(command -v pkill)" = "$fake/pkill" ] || { echo "fake pkill not first on PATH"; exit 2; }
@@ -49,6 +52,42 @@ check_timeout() { # name, command...
     echo "FAIL  $name: took ${elapsed} s"
     failures=$((failures + 1))
   fi
+}
+
+# Check that the processes whose pids are in a file are no longer running, and
+# optionally that there are a given number of them. The tool has exited when
+# this is called, so they should be gone at once; allow 2 s anyway.
+pids="$work/pids"
+check_gone() { # name, expected number of pids or "", pid file
+  local name="$1" expected="$2" file="${3:-$pids}"
+  local alive started
+  started="$(cat "$file" 2>/dev/null | wc -l)"
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    alive=
+    for pid in $(cat "$file" 2>/dev/null); do
+      if kill -0 "$pid" 2>/dev/null; then alive="$alive $pid"; fi
+    done
+    [ -z "$alive" ] && break
+    sleep 0.2
+  done
+  if [ -n "$alive" ]; then
+    echo "FAIL  $name: still running:$alive"
+    kill -9 $alive 2>/dev/null
+    failures=$((failures + 1))
+  elif [ "$started" -eq 0 ] || { [ -n "$expected" ] && [ "$started" -ne "$expected" ]; }; then
+    echo "FAIL  $name: $started started, expected ${expected:-some}"
+    failures=$((failures + 1))
+  else
+    echo "ok    $name ($started started)"
+  fi
+}
+
+# A fake tool that records its pid and then runs the given command, e.g., the
+# real z3, or sleep for one that never answers.
+recording() { # fake name, command...
+  local name="$1"; shift
+  printf '#!/bin/sh\necho $$ >> "%s"\nexec %s\n' "$pids" "$*" > "$fake/$name"
+  chmod +x "$fake/$name"
 }
 
 # A fake z3 that answers each query with the given lines.
@@ -92,6 +131,14 @@ hard_converter() {
   printf '#!/bin/sh\ncat "%s"\n' "$hard" > "$fake/MLTLConvertor"; chmod +x "$fake/MLTLConvertor"
 }
 
+# The number of z3 processes a backend starts before the first check hangs.
+z3_started() {
+  case "$1" in
+    external) echo 1 ;;
+    *:*)      echo "${1#*:}" ;;
+  esac
+}
+
 echo "== default backend"
 run=("$exe" verify --lang=MLTL --problem="$problem")
 check "real tools, small problem" '^(true|unknown)$' "${run[@]}"
@@ -116,8 +163,15 @@ for backend in external external:4; do
   rm "$fake/z3"
 
   hard_converter
+  rm -f "$pids"; recording z3 "$real_z3" '"$@"'
   check_timeout "timeout stops a running check" "${run[@]}" --timeout=1
-  rm "$fake/MLTLConvertor"
+  check_gone "timeout leaves no z3 behind" "$(z3_started "$backend")"
+
+  # A converter that never finishes is stopped as well.
+  rm -f "$pids"; recording MLTLConvertor sleep 300
+  check_timeout "timeout stops a running converter" "${run[@]}" --timeout=1
+  check_gone "timeout leaves no converter behind" "$(z3_started "$backend")"
+  rm "$fake/MLTLConvertor" "$fake/z3"
 done
 
 for backend in z3-pool:1 z3-pool:4; do
@@ -176,36 +230,39 @@ EOF
 (check-sat)'
   check "declarations do not carry over between checks" '^(true|unknown)$' "${run[@]}"
 
-  # Timeout: no z3 may outlive the tool. The wrapper records the pid that z3 then
-  # runs as.
+  # Timeout: no z3 may outlive the tool.
   hard_converter
-  pidfile="$work/z3.pid"
-  rm -f "$pidfile"
-  cat > "$fake/z3" <<EOF
-#!/bin/sh
-if [ "\$1" = "-in" ]; then echo \$\$ >> "$pidfile"; fi
-exec "$real_z3" "\$@"
-EOF
-  chmod +x "$fake/z3"
+  rm -f "$pids"; recording z3 "$real_z3" '"$@"'
   check_timeout "timeout stops a running check" "${run[@]}" --timeout=1
-  expected="${backend#z3-pool:}"
-  alive=
-  for _ in 1 2 3 4 5 6 7 8 9 10; do
-    alive=
-    for pid in $(cat "$pidfile"); do
-      if kill -0 "$pid" 2>/dev/null; then alive="$alive $pid"; fi
-    done
-    [ -z "$alive" ] && break
-    sleep 0.2
-  done
-  if [ -z "$alive" ] && [ "$(wc -l < "$pidfile")" -eq "$expected" ]; then
-    echo "ok    timeout leaves no z3 behind, $expected started"
-  else
-    echo "FAIL  started $(wc -l < "$pidfile"), expected $expected, still alive:$alive"
-    failures=$((failures + 1))
-  fi
+  check_gone "timeout leaves no z3 behind" "$(z3_started "$backend")"
+
+  # SIGTERM to the tool stops it the same way, with exit code 143.
+  rm -f "$pids"
+  "${run[@]}" > /dev/null 2>&1 &
+  tool=$!
+  sleep 1
+  kill -TERM "$tool"
+  wait "$tool"; code=$?
+  if [ "$code" -eq 143 ]; then echo "ok    SIGTERM: exit code 143"
+  else echo "FAIL  SIGTERM: exit code $code"; failures=$((failures + 1)); fi
+  check_gone "SIGTERM leaves no z3 behind" "$(z3_started "$backend")"
   rm "$fake/z3" "$fake/MLTLConvertor"
 done
+
+echo "== LTL portfolio (fake solvers)"
+ltl_problem='P(top, G(a)) > 0.5 ]= P(top, G(a)) > 0.5'
+run=("$exe" verify --lang=LTL --problem="$ltl_problem")
+# aalta answers at once; the other two never do and must be stopped after each
+# check.
+printf '#!/bin/sh\ncat > /dev/null\necho sat\n' > "$fake/aalta"; chmod +x "$fake/aalta"
+rm -f "$pids"; recording black sleep 300; recording spot_ltl_sat.py sleep 300
+check "first answer wins" '^(true|unknown)$' "${run[@]}"
+check_gone "the slower solvers are stopped" 32
+# All three hang: the timeout stops them.
+rm -f "$pids"; recording aalta sleep 300
+check_timeout "timeout stops all solvers" "${run[@]}" --timeout=1
+check_gone "timeout leaves no solver behind" 3
+rm "$fake/aalta" "$fake/black" "$fake/spot_ltl_sat.py"
 
 echo "== invalid backends"
 for bad in z3-pool:0 z3-pool:-1 z3-pool:x z3-pool: external:0 external: native-z3 native-z3:4 \
@@ -213,6 +270,14 @@ for bad in z3-pool:0 z3-pool:-1 z3-pool:x z3-pool: external:0 external: native-z
   check "rejects $bad" 'Invalid MLTL backend' \
     "$exe" verify --lang=MLTL --problem="$problem" --mltl-backend="$bad"
 done
+
+echo "== pkill"
+if [ -s "$pkill_log" ]; then
+  echo "FAIL  the tool called pkill: $(head -c 300 "$pkill_log")"
+  failures=$((failures + 1))
+else
+  echo "ok    the tool never called pkill"
+fi
 
 echo "failures: $failures"
 [ "$failures" -eq 0 ]

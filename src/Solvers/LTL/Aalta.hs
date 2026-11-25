@@ -11,7 +11,6 @@ import           System.Process
 import           Control.Exception (SomeException, evaluate, try)
 import           Data.List         (isInfixOf)
 import           System.Exit       (ExitCode (..))
-import           System.Process    (readProcessWithExitCode)
 
 
 -- | solve an LTL formula with aalta
@@ -22,7 +21,7 @@ solve f = callAalta (show f)
 callAalta :: String -> IO SolverResult
 callAalta input = do
   -- send the formula to stdin of Aalta, read stdout/stderr
-  (exitCode, out, err) <- readProcessWithExitCode "aalta" [] input
+  (exitCode, out, err) <- readToolWithExitCode "aalta" [] input
 
   case exitCode of
     ExitFailure code ->

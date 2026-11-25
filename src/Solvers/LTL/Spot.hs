@@ -12,7 +12,6 @@ import           System.Process
 
 import           Control.Exception (SomeException, evaluate, try)
 import           System.Exit       (ExitCode (..))
-import           System.Process    (readProcessWithExitCode)
 
 -- | solve a LTL formula with spot (my script that does both the translation
 -- to automata and then checks emptiness)
@@ -21,7 +20,7 @@ solve f = callSpot (show f)
 
 callSpot :: String -> IO SolverResult
 callSpot formulaStr = do
-  (exitCode, out, err) <- readProcessWithExitCode "spot_ltl_sat.py" [] (show formulaStr)
+  (exitCode, out, err) <- readToolWithExitCode "spot_ltl_sat.py" [] (show formulaStr)
 
   case exitCode of
     ExitFailure code ->

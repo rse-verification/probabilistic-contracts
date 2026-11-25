@@ -10,9 +10,11 @@ that does the full satisfiability check makes sense.
 
 ## testing the MLTL backends
 
-* `test_mltl_backends.sh`: failure handling of each `--mltl-backend`, with fake
-  z3 and MLTLConvertor executables, for example a z3 that dies or a check that
-  runs into the timeout.
+* `test_mltl_backends.sh`: failure handling of each `--mltl-backend` and of the
+  LTL portfolio, with fake z3, MLTLConvertor and LTL solver executables, for
+  example a z3 that dies or a check that runs into the timeout. It also checks
+  that no started tool outlives a timeout or SIGTERM, and that the tool never
+  calls `pkill`.
 * `compare_mltl_backends.sh FILE...`: checks that the backends give the same
   output and the same final system of linear inequalities as `external` on the
   given problem files.

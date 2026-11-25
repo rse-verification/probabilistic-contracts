@@ -8,7 +8,7 @@ import           Math
 import           System.Exit                              (ExitCode (..))
 import           System.IO                                (hClose, hPutStr)
 import           System.IO.Temp                           (withSystemTempFile)
-import           System.Process                           (readProcessWithExitCode)
+import           Solvers.Solver                            (readToolWithExitCode)
 import           Text.Printf                              (printf)
 
 solve :: [LinearEq] -> IO (Either String Bool)
@@ -56,7 +56,7 @@ checkLineqs smt = do
     --  "unsat\n" -> Right False
     --  _         -> Left res
     -- run Z3, capturing exit code, stdout, and stderr
-    (ec, out, err) <- readProcessWithExitCode "z3" [tmpFile] ""
+    (ec, out, err) <- readToolWithExitCode "z3" [tmpFile] ""
 
     case ec of
       ExitSuccess ->

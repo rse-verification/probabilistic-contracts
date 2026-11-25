@@ -1,6 +1,6 @@
 -- | this is the solver I intend to use: a portfolio solver
 -- that runs all other solvers in parallell and once one solver
--- finisher it terminates all processess
+-- finishes it stops the others
 module Solvers.LTL.Portfolio where
 
 import           Control.Concurrent.Timeout (timeout)
@@ -12,9 +12,9 @@ import           Specs.LTL
 
 
 import           Control.Concurrent.Async
-import           Control.Monad              (forM, forM_, void)
+import           Control.Exception          (bracket)
+import           Control.Monad              (forM)
 import           Data.List                  (delete)
-import           System.Process             (readProcessWithExitCode)
 
 
 solve :: Formula -> IO SolverResult
@@ -27,24 +27,20 @@ solve = runSolversInParallel [ ("aalta", Aalta.solve)
 -- gives a result. If all of them should fail then the error messages for them all
 -- is returned.
 runSolversInParallel :: [(String, Solver)] -> Formula -> IO SolverResult
-runSolversInParallel solvers f = do
-  -- start all solvers in parallel
-  jobs <- forM solvers $ \(name, solver) -> async $ do
-    result <- solver f -- run the solvingAction
-    pure (name, result)
-
-  -- wait for the first result / all of them to fail
-  result <- waitResult jobs []
-  -- cancel any remaining solvers
-  mapM_ (\job -> cancel job >> waitCatch job) jobs
-  -- explicitly kill all solvers (this makes running this whole function in parallell
-  -- impossible, but i dont want to do that anyway). There was a problem with solvers
-  -- getting stuck and not responding to their termination messages.
-  forM_ ["aalta", "black", "spot_ltl_sat.py", "z3", "MLTLConvertor"] $ \name -> do
-    _ <- readProcessWithExitCode "pkill" ["-9", "-f", name] ""
-    pure ()
-  -- return result
-  pure result
+runSolversInParallel solvers f =
+  -- start all solvers in parallel. When this returns, normally or by an
+  -- exception such as a timeout, the solvers still running are cancelled, and
+  -- cancelling one kills its process and waits for it (see
+  -- 'Solvers.Solver.readToolWithExitCode'). So no solver outlives this call,
+  -- and other processes with the same names are not touched.
+  -- (bracket starts them with exceptions masked, so unmask them in the
+  -- threads, or they could not be cancelled while they run)
+  bracket (forM solvers $ \(name, solver) -> asyncWithUnmask $ \unmask -> unmask $ do
+             result <- solver f -- run the solvingAction
+             pure (name, result))
+          (mapM_ uninterruptibleCancel)
+          -- wait for the first result / all of them to fail
+          (\jobs -> waitResult jobs [])
   where
     waitResult :: [Async (String, SolverResult)] -> [(String, SolverResult)] -> IO SolverResult
     waitResult jobs errors = case jobs of

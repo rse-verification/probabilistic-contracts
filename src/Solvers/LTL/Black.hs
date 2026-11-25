@@ -10,12 +10,11 @@ import           Specs.LTL
 import           System.Exit       (ExitCode (..))
 import           System.IO
 import           System.Process
-import           System.Process    (readProcessWithExitCode)
 
 -- | solve a LTL formula with black
 solve :: Formula -> IO SolverResult
 solve f = do
-  (exitCode, out, err) <- readProcessWithExitCode "black" ["solve", "-"] (show f)
+  (exitCode, out, err) <- readToolWithExitCode "black" ["solve", "-"] (show f)
 
   case exitCode of
     ExitFailure code ->

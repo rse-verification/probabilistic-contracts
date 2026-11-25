@@ -160,13 +160,12 @@ how to do this by entering the command:
 probabilistic-contracts-exe benchmark -h
 ```
 
-### Warning
+### Stopping external tools
 
-This tool manually stops each external tool by calling for example `pkill -9 -f
-z3`,  so if you are running any other instances of these solvers they would also
-be shut down. The reason I did it like this was because I realized rather late
-that lazy IO in haskell was problematic (sometimes solvers would not get shut
-down, or I read from them after they were shut down)...
+When a timeout (`--timeout`, or the time limits of `benchmark`), Ctrl-C or
+SIGTERM stops the tool, it kills the external tools it started and waits for
+them before it exits. It never touches other processes, so other runs of the
+tool or of the same solvers are not affected.
 
-This could of course be fixed, but the `pkill` solution worked for my needs and
-was really simple to implement.
+If the tool itself is killed with SIGKILL, the tools it started keep running.
+To stop a run completely in that case, kill its whole process group.

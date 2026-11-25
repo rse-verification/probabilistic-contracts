@@ -38,8 +38,9 @@ The algorithm, in [src/Contracts/Refinement/Refines.hs](src/Contracts/Refinement
 - `src/Generate/`: random problem generators, including common specification
   patterns (`--common`).
 - `src/Benchmark/`: random benchmarks stored in SQLite.
-- `scripts/`: Spot wrapper, plus `test_mltl_backends.sh` (failure handling)
-  and `compare_mltl_backends.sh` (results match the reference backend).
+- `scripts/`: Spot wrapper, plus `test_mltl_backends.sh` (failure handling,
+  timeouts, no leftover processes) and `compare_mltl_backends.sh` (results
+  match the reference backend).
 
 ## MLTL backends
 
@@ -73,15 +74,23 @@ LRA system against `external`.
 
 ## Gotchas
 
-- **`pkill -9 -f` kills every matching process on the machine.**
-  - `Main.killProcesses` (on `verify --timeout` and after every `benchmark`)
-    and `Solvers/LTL/Portfolio.hs` (after every LTL check) kill all processes
-    whose command line contains `z3`, `MLTLConvertor`, `aalta`, `black` or
-    `spot_ltl_sat.py`, including the user's own, other runs of this tool and
-    the z3 pool.
-  - So never run two instances in parallel when either uses a timeout,
-    benchmarks or LTL, and never call the LTL portfolio while the pool runs.
-  - The test script puts a no-op `pkill` first on `PATH` for this reason.
+- **Start external tools only through `Solvers.Solver`.**
+  - Use `readToolWithExitCode`, or `withTool` for a long-lived process, not
+    `System.Process` directly.
+  - If the calling thread gets an exception (a timeout, a cancel, Ctrl-C, or
+    SIGTERM, which `Main` turns into an exception), these kill the tool
+    (SIGKILL) and wait for it before rethrowing. That is how timeouts stop
+    work: an exception unwinds the threads, never a kill by process name.
+  - `System.Process` alone only sends SIGTERM and reaps in the background.
+  - Threads that run tools must be cancelled when their caller is done, e.g.,
+    with `mapConcurrently`, `withAsync` or `bracket ... cancel` as in
+    `LTL/Portfolio.hs`. A bare `async` that nobody cancels leaves its tool
+    running.
+  - Don't bring back `pkill -f` or similar. Older versions killed every
+    process named `z3`, `MLTLConvertor`, `aalta`, ... on the machine, the
+    user's own included. The test script fails if the tool calls `pkill`.
+  - If the tool itself is killed with SIGKILL, its children survive. Kill the
+    whole process group instead (see below).
 - **Some checks never finish.** z3 can run for hours on some MLTL formulas
   (some random problems with formula size 6), and `random` problems often end
   with a z3 `unknown`. Always run experiments with a time limit. To stop a

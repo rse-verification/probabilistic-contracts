@@ -14,12 +14,12 @@ import           Parse.LTLParser       (parseLTL)
 import qualified Specs.LTL             as LTL
 import           System.Exit           (ExitCode (..))
 import           System.IO
+import           Solvers.Solver        (readToolWithExitCode)
 import           System.Process
 
 import           Control.Exception     (SomeException, evaluate, try)
 import qualified Data.ByteString.Char8 as BS8
 import           System.Exit           (ExitCode (..))
-import           System.Process        (readProcessWithExitCode)
 
 -- all temporal operators have bounded intervals associated
 type Interval = (Int, Int)
@@ -61,7 +61,7 @@ instance Show Formula where
 -- | convert a MLTL formula to LTL, by using an external tool called MLTLConvertor
 toLTL :: Formula -> IO (Either String LTL.Formula)
 toLTL f = do
-  (exitCode, out, err) <- readProcessWithExitCode "MLTLConvertor" ["-ltl", show f] ""
+  (exitCode, out, err) <- readToolWithExitCode "MLTLConvertor" ["-ltl", show f] ""
 
   case exitCode of
     ExitFailure code ->
