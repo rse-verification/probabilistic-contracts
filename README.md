@@ -119,6 +119,31 @@ probabilistic-contracts solve --lang MLTL --problem 'P(((p4) -> (G[2,2](F[1,6](p
 *OBS*: use single quotes '' instead of double quotes "" around the problem to avoid weird bash bugs.
 
 
+#### How MLTL satisfiability checks are run
+For MLTL, the tool checks the satisfiability of one formula per combination of
+contracts, which is 4^n formulas for n contracts. Each check converts the formula
+to SMT-LIB with MLTLConvertor and asks z3 whether it is satisfiable. The checks
+are independent, so `verify` and `benchmark MLTL` run them in parallel. The
+option `--mltl-backend` says how:
+
+* `z3-pool[:N]` (the default): N workers, each sending its checks to its own
+  long-lived z3 process. Between checks, z3 is reset with `(reset)`.
+* `external`: one check at a time, with new MLTLConvertor and z3 processes for
+  each check. This is how the tool originally worked, and it is kept as the
+  reference.
+* `external:N`: the same as `external`, with N checks running at once.
+
+Without N, there is one worker per physical CPU core.
+
+Whichever backend is used, only a single `sat` or `unsat` from z3 counts as an
+answer; anything else, such as `unknown`, makes the tool report an error. The
+answers are used in the same order as with `external`, so the backend affects
+only how long the checks take.
+
+The scripts `scripts/test_mltl_backends.sh` (failure handling) and
+`scripts/compare_mltl_backends.sh` (same results as `external` on given problem
+files) test the backends.
+
 ### Generating testcases
 The tool can also generate random problem instances. View how to do this by
 entering the command:

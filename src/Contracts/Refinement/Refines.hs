@@ -102,7 +102,7 @@ varFormula contracts var =
 nonZeroVars :: (Solvable a) => String -> [ProbContract a] -> IO (Either String [Var])
 nonZeroVars solver pcs = do
   let vars = [NumberedVar "z" i | i <- [0..(2^(2 * length pcs) - 1)]]
-  res <- mapM (\var -> Solvable.solve solver (varFormula pcs var)) vars
+  res <- Solvable.solveAll solver (map (varFormula pcs) vars)
   case sequence res of
     Left err   -> pure $ Left err
     Right sats -> pure $ Right [var | (var, True) <- zip vars sats]

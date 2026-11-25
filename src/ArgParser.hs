@@ -5,12 +5,15 @@ module ArgParser
   ( parseArgs
   , SubCommand (..)
   , Lang (..)
+  , MLTLBackend (..)
+  , mltlSolverName
   , Input (..)
   , Timeout (..)
   , Generator (..)
   , Benchmarker (..)
   ) where
 
+import           Data.List           (stripPrefix)
 import           Options.Applicative
 import           System.FilePath     (FilePath)
 import           Text.Read           (readMaybe)
@@ -19,10 +22,35 @@ import           Text.Read           (readMaybe)
 -- 1. Verifying refinement of problem instances
 -- 2. Generating refinement problem instances
 -- 3. Run a benchmark on a problem and store the result in a sqlite database
-data SubCommand = Verify Lang Input Timeout Bool
+data SubCommand = Verify Lang Input Timeout Bool MLTLBackend
                 | Generate Generator
                 | Benchmark Benchmarker
                 deriving (Show)
+
+-- | How the MLTL satisfiability checks are run. Each check converts a formula to
+-- SMT-LIB with MLTLConvertor and asks Z3 whether it is satisfiable. The checks
+-- are independent of each other, and the answers are used in the same order
+-- whichever way they are run:
+-- 1. one check at a time, with new MLTLConvertor and Z3 processes for each
+--    (the original way, kept as the reference)
+-- 2. the same, with this many checks running at once
+-- 3. this many workers in parallel, each sending its checks to its own
+--    long-lived Z3 process (the default)
+-- A missing number means one worker per physical CPU core.
+data MLTLBackend = ExternalBackend
+                 | ExternalParallelBackend (Maybe Int)
+                 | Z3PoolBackend (Maybe Int)
+                 deriving (Show)
+
+-- | The name of the solver for a way of running MLTL checks, as understood by
+-- 'Specs.Solvable.solve' and 'Specs.Solvable.solveAll'
+mltlSolverName :: MLTLBackend -> String
+mltlSolverName backend = case backend of
+  ExternalBackend             -> "smt"
+  ExternalParallelBackend n   -> "smt-external" <> workers n
+  Z3PoolBackend n             -> "smt-pool" <> workers n
+  where
+    workers = maybe "" (\n -> ":" <> show n)
 
 -- | The tool supports contracts written in these languages
 data Lang = LTL
@@ -59,7 +87,7 @@ data Generator = GenerateLTL Int Int Int Bool
 -- | a subcommand for the benchmark command. It has the same options as
 -- Generator along with a timeout and a name for the sqlite database.
 data Benchmarker = BenchmarkerLTL Int Int Int String RequiredTimeout Bool
-                 | BenchmarkerMLTL Int Int Int Int String RequiredTimeout Bool
+                 | BenchmarkerMLTL Int Int Int Int String RequiredTimeout Bool MLTLBackend
                  deriving (Show)
 
 -- | run the argument parser
@@ -93,7 +121,31 @@ pSubCommand = subparser
 
 -- parsing verify subcommand
 pVerify :: Parser SubCommand
-pVerify = Verify <$> pLang <*> pInput <*> pTimeout <*> pOptFlag
+pVerify = Verify <$> pLang <*> pInput <*> pTimeout <*> pOptFlag <*> pMLTLBackend
+
+pMLTLBackend :: Parser MLTLBackend
+pMLTLBackend = option (eitherReader readBackend)
+        ( long "mltl-backend"
+        <> metavar "BACKEND"
+        <> value (Z3PoolBackend Nothing)
+        <> showDefaultWith (const "z3-pool")
+        <> help ("how MLTL satisfiability checks are run: "
+                 <> "z3-pool[:N] (N workers in parallel, each with a long-lived Z3 process), "
+                 <> "external (one check at a time, with new MLTLConvertor and Z3 processes for each, as originally), "
+                 <> "external:N (the same, N checks at a time). "
+                 <> "Without N, one worker per physical CPU core")
+        )
+        where
+          readBackend s = case s of
+            "external"  -> Right ExternalBackend
+            "z3-pool"   -> Right (Z3PoolBackend Nothing)
+            _ | Just n <- count "external:" s  -> ExternalParallelBackend . Just <$> n
+            _ | Just n <- count "z3-pool:" s   -> Z3PoolBackend . Just <$> n
+            _ -> Left $ "Invalid MLTL backend: " <> s
+          -- the number after a prefix, which must be at least 1
+          count prefix s = (\rest -> case readMaybe rest of
+                              Just n | n >= 1 -> Right n
+                              _ -> Left $ "Invalid MLTL backend: " <> s) <$> stripPrefix prefix s
 
 pLang :: Parser Lang
 pLang = option (eitherReader readLang)
@@ -236,6 +288,7 @@ pBenchmarkerMLTL = BenchmarkerMLTL
   <*> pDatabaseName
   <*> pRequiredTimeout
   <*> pCommon
+  <*> pMLTLBackend
 
 pDatabaseName :: Parser String
 pDatabaseName = strOption

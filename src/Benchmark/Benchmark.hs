@@ -66,9 +66,9 @@ benchmarkRefinementLTL varsTime sysTime problem = do
           pure $ Right (secs1, secs2, numVars, refinesResult)
 
 
-benchmarkRefinementMLTL :: (Eq a, Solvable a) => Integer -> Integer -> (RefinementProblem a)
+benchmarkRefinementMLTL :: (Eq a, Solvable a) => String -> Integer -> Integer -> (RefinementProblem a)
   -> IO (Either String (Secs, Secs, Int, Bool))
-benchmarkRefinementMLTL varsTime sysTime problem = do
+benchmarkRefinementMLTL solver varsTime sysTime problem = do
   let contracts = (systemContract problem : componentContracts problem)
   -- find all "non-empty" variables
   -- * the full search is given a timeout of 10min
@@ -76,7 +76,7 @@ benchmarkRefinementMLTL varsTime sysTime problem = do
   -- so if many of them takes > 1min then the total time could be too large)
   putStrLn "finding vars"
   t0 <- getCurrentTime
-  eVars <- timeout (varsTime*oneSecond) $ nonZeroVars "smt" contracts
+  eVars <- timeout (varsTime*oneSecond) $ nonZeroVars solver contracts
   case eVars of
     Nothing -> pure $ Left "finding vars error: timeout"
     Just (Left err) -> pure $ Left ("finding vars error: "<> err)
@@ -166,9 +166,10 @@ runLTLBenchmark conn common maxComponents maxFormulaSize maxAtoms varsT sysT = d
       pure ()
 
 
--- | run one random benchmark on MLTL refinement problems in some parameter space
-runMLTLBenchmark :: Connection -> Bool -> Int -> Int -> Int -> Int -> Integer -> Integer -> IO ()
-runMLTLBenchmark conn common maxComponents maxFormulaSize maxAtoms maxTime varsT sysT = do
+-- | run one random benchmark on MLTL refinement problems in some parameter space,
+-- using the given solver for the MLTL satisfiability checks
+runMLTLBenchmark :: String -> Connection -> Bool -> Int -> Int -> Int -> Int -> Integer -> Integer -> IO ()
+runMLTLBenchmark solver conn common maxComponents maxFormulaSize maxAtoms maxTime varsT sysT = do
   -- generate the random configuration
   comps <- randomRIO (1, maxComponents)
   mfs <- randomRIO (1, maxFormulaSize)
@@ -211,7 +212,7 @@ runMLTLBenchmark conn common maxComponents maxFormulaSize maxAtoms maxTime varsT
                                        , mltlSolvingSysTime = 0.0
                                        }
   -- run the benchmark
-  benchRes <- benchmarkRefinementMLTL varsT sysT rp
+  benchRes <- benchmarkRefinementMLTL solver varsT sysT rp
   case benchRes of
     Left err -> do
       let benchmark = probModel { mltlErrorMsg = err }

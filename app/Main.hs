@@ -23,7 +23,7 @@ main = do
   -- matching on args
   case args of
     -- verifying refinement
-    Verify l inp timeout opt -> case l of
+    Verify l inp timeout opt backend -> case l of
       LTL -> case inp of
         ArgInput str -> do
           let p = parseLTLRefinementProblem str
@@ -37,12 +37,12 @@ main = do
       MLTL -> case inp of
         ArgInput str -> do
           let p = parseMLTLRefinementProblem str
-          verify "smt" p timeout opt
+          verify (mltlSolverName backend) p timeout opt
 
         FileInput path -> do
           str <- readFile path
           let p = parseMLTLRefinementProblem str
-          verify "smt" p timeout opt
+          verify (mltlSolverName backend) p timeout opt
 
     -- generating problems
     Generate generator -> case generator of
@@ -63,10 +63,10 @@ main = do
         killProcesses
         close conn
 
-      BenchmarkerMLTL comps size atoms maxt db t common -> do
+      BenchmarkerMLTL comps size atoms maxt db t common backend -> do
         conn <- open db
         createMLTLProblemsTable conn
-        runMLTLBenchmark conn common comps size atoms maxt t t
+        runMLTLBenchmark (mltlSolverName backend) conn common comps size atoms maxt t t
         killProcesses
         close conn
 

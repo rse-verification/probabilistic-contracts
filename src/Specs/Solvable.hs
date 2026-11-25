@@ -29,6 +29,10 @@ class (Complementable a, Intersectable a) => Solvable a where
       Just res -> case res of
         Left err -> pure $ Left err
         Right b  -> pure $ Right b
+  -- solve many specs, returning the results in the same order. A solver can
+  -- override this to solve them in parallel.
+  solveAll :: String -> [a] -> IO [Either String Bool]
+  solveAll solver = mapM (solve solver)
 
 
 solverResultToEither :: SolverResult -> Either String Bool
@@ -58,5 +62,16 @@ instance Solvable MLTL.Formula where
         Right ltlF -> solve "portfolio" ltlF
 
     "smt" -> solverResultToEither <$> UsingSMT.solve f
+    _ | Just _ <- UsingSMT.parseSessionSolver solver -> do
+          results <- solveAll solver [f]
+          pure $ case results of
+            [r] -> r
+            _   -> Left "no result"
     _ -> pure $ Left ("unknown solver: " <> solver)
+
+  -- "smt-external" and "smt-pool", each optionally followed by
+  -- ":N" for N workers, solve the formulas in parallel
+  solveAll solver fs = case UsingSMT.parseSessionSolver solver of
+    Just (session, workers) -> map solverResultToEither <$> UsingSMT.solveAll session workers fs
+    Nothing                 -> mapM (solve solver) fs
 
